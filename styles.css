@@ -50,6 +50,11 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html, body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   background-color: var(--bg-main);
@@ -58,6 +63,10 @@ body {
   font-size: 14px;
   min-height: 100vh;
   display: flex;
+}
+
+button, a, input, select, textarea {
+  touch-action: manipulation;
 }
 
 /* Scrollbar */
@@ -952,6 +961,16 @@ textarea.form-control {
 .mobile-only {
   display: none !important;
 }
+.desktop-only-inline {
+  display: inline;
+}
+.mobile-only-inline {
+  display: none;
+}
+
+.table-responsive {
+  -webkit-overflow-scrolling: touch;
+}
 
 /* ==========================================================================
    MODAL POPUP (DESKTOP & MOBILE BOTTOM SHEET)
@@ -1183,20 +1202,14 @@ textarea.form-control {
 }
 
 /* ==========================================================================
-   MOBILE RESPONSIVE BREAKPOINT (Layar HP <= 768px)
+   TABLET RESPONSIVE BREAKPOINT (Layar Tablet <= 1024px)
    ========================================================================== */
-@media (max-width: 768px) {
-  /* Layout adjustments */
-  body {
-    flex-direction: column;
-  }
-
+@media (max-width: 1024px) {
   .main-wrapper {
     margin-left: 0;
-    padding-bottom: calc(var(--bottom-nav-height) + 16px);
   }
 
-  /* Sidebar transforms into off-canvas drawer */
+  /* Sidebar transforms into off-canvas drawer on tablet & mobile */
   .sidebar {
     transform: translateX(-100%);
     box-shadow: var(--shadow-xl);
@@ -1207,34 +1220,159 @@ textarea.form-control {
   }
 
   .sidebar-close-btn {
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 40px;
+    min-height: 40px;
   }
 
   .sidebar-overlay.open {
     display: block;
   }
 
-  /* Header on mobile */
   .top-header {
-    height: 58px;
-    padding: 0 14px;
+    padding: 0 18px;
+  }
+
+  .header-left {
+    min-width: 0;
+    flex: 1;
   }
 
   .mobile-menu-toggle {
     display: inline-flex;
+    min-width: 42px;
+    min-height: 42px;
+    flex-shrink: 0;
   }
 
   .page-title {
-    font-size: 15px;
+    font-size: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .header-right {
+    flex-shrink: 0;
+  }
+
+  .content-body {
+    padding: 20px 18px;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+
+  .grid-2 {
+    gap: 16px;
+  }
+
+  .modal {
+    max-width: 92vw;
+  }
+}
+
+/* ==========================================================================
+   PORTRAIT TABLET BREAKPOINT (Layar Tablet Portrait <= 900px)
+   ========================================================================== */
+@media (max-width: 900px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+    gap: 16px;
   }
 
   .current-time-badge {
     display: none;
   }
 
+  /* Switch wide tables to 2-column readable cards on portrait tablet */
+  .desktop-only {
+    display: none !important;
+  }
+
+  .mobile-only {
+    display: grid !important;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 14px;
+    padding: 16px;
+  }
+
+  .mobile-only .empty-state {
+    grid-column: 1 / -1;
+  }
+
+  .filter-bar {
+    gap: 10px;
+  }
+
+  .filter-bar .search-input-wrapper {
+    min-width: 100%;
+  }
+
+  .filter-bar > div:not(.search-input-wrapper) {
+    flex: 1;
+    min-width: 160px;
+    width: auto !important;
+  }
+
+  /* Touch-friendly controls */
+  .form-control, .form-select {
+    font-size: 16px;
+    min-height: 44px;
+  }
+
+  .btn {
+    min-height: 42px;
+  }
+
+  .btn-sm {
+    min-height: 38px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+  }
+}
+
+/* ==========================================================================
+   MOBILE RESPONSIVE BREAKPOINT (Layar HP <= 768px)
+   ========================================================================== */
+@media (max-width: 768px) {
+  /* Layout adjustments */
+  body {
+    flex-direction: column;
+  }
+
+  .main-wrapper {
+    margin-left: 0;
+    padding-bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 18px);
+  }
+
+  /* Header on mobile */
+  .top-header {
+    height: 58px;
+    padding: 0 12px;
+  }
+
+  .page-title {
+    font-size: 15px;
+  }
+
+  .desktop-only-inline {
+    display: none;
+  }
+
+  .mobile-only-inline {
+    display: inline;
+  }
+
   .header-right .btn-primary {
-    padding: 7px 12px;
-    font-size: 12px;
+    padding: 8px 12px;
+    font-size: 13px;
+    min-height: 40px;
   }
 
   /* Body container */
@@ -1279,11 +1417,6 @@ textarea.form-control {
   }
 
   /* Chart & Card layouts */
-  .grid-2 {
-    grid-template-columns: 1fr;
-    gap: 14px;
-  }
-
   .card {
     border-radius: var(--radius-md);
     margin-bottom: 16px;
@@ -1294,6 +1427,13 @@ textarea.form-control {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
+  }
+
+  .card-header > div {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    gap: 8px;
   }
 
   .card-header .btn {
@@ -1317,23 +1457,29 @@ textarea.form-control {
     min-width: 100% !important;
   }
 
-  /* Toggle Views: Hide Tables, Show Cards */
-  .desktop-only {
-    display: none !important;
-  }
-
+  /* Single-column cards on phone */
   .mobile-only {
     display: flex !important;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px;
   }
 
-  /* Show Bottom Navigation */
+  /* Show Bottom Navigation with safe area */
   .mobile-bottom-nav {
     display: flex;
+    height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .m-nav-item {
+    min-height: 44px;
+    padding: 6px 4px;
   }
 
   /* Toast Notification adjusted for bottom nav */
   .toast-container {
-    bottom: calc(var(--bottom-nav-height) + 12px);
+    bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 12px);
     right: 12px;
     left: 12px;
   }
@@ -1351,10 +1497,22 @@ textarea.form-control {
 
   .modal {
     max-width: 100%;
-    max-height: 92vh;
+    max-height: 92dvh;
     border-radius: 20px 20px 0 0;
     margin: 0;
     animation: modalSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    position: relative;
+  }
+
+  .modal::before {
+    content: "";
+    display: block;
+    width: 40px;
+    height: 4px;
+    background-color: #cbd5e1;
+    border-radius: 99px;
+    margin: 8px auto 0;
+    flex-shrink: 0;
   }
 
   @keyframes modalSlideUp {
@@ -1363,21 +1521,29 @@ textarea.form-control {
   }
 
   .modal-header {
-    padding: 14px 18px;
+    padding: 12px 16px;
+  }
+
+  .modal-close {
+    min-width: 40px;
+    min-height: 40px;
+    font-size: 24px;
   }
 
   .modal-body {
-    padding: 16px 18px;
+    padding: 14px 16px;
+    -webkit-overflow-scrolling: touch;
   }
 
   .modal-footer {
-    padding: 12px 18px;
+    padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
     flex-direction: column-reverse;
     gap: 8px;
   }
 
   .modal-footer .btn {
     width: 100%;
+    min-height: 44px;
     padding: 11px;
     font-size: 14px;
   }
@@ -1385,8 +1551,9 @@ textarea.form-control {
   /* Dynamic Item Row in Distribution on Phone */
   .dist-item-row {
     grid-template-columns: 1fr;
-    gap: 8px;
+    gap: 10px;
     padding: 12px;
+    padding-top: 38px;
     position: relative;
   }
 
@@ -1394,7 +1561,8 @@ textarea.form-control {
     position: absolute;
     top: 8px;
     right: 8px;
-    padding: 3px 8px;
+    min-height: 32px;
+    padding: 4px 10px;
   }
 
   /* Surat Jalan in modal on mobile */
@@ -1417,6 +1585,10 @@ textarea.form-control {
     gap: 8px;
   }
 
+  .sj-meta-label {
+    width: 110px;
+  }
+
   .sj-signatures {
     grid-template-columns: 1fr;
     gap: 12px;
@@ -1429,6 +1601,38 @@ textarea.form-control {
   .form-row {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+}
+
+/* ==========================================================================
+   SMALL PHONE BREAKPOINT (<= 400px)
+   ========================================================================== */
+@media (max-width: 400px) {
+  .stats-grid {
+    gap: 8px;
+  }
+
+  .stat-card {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .stat-icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .stat-value {
+    font-size: 17px;
+  }
+
+  .m-stats-grid {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .m-stat-value {
+    font-size: 13px;
   }
 }
 
