@@ -115,6 +115,12 @@ function saveLocalStore(data) {
   } catch (e) {}
 }
 
+function formatNowTimestamp() {
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
 function handleClientFallback(endpoint, options = {}) {
   const store = getLocalStore();
   const url = new URL(endpoint, 'http://localhost');
@@ -125,7 +131,8 @@ function handleClientFallback(endpoint, options = {}) {
   // Stats
   if (path.includes('/stats')) {
     const itemsCount = store.items.length;
-    const physicalStock = store.items.reduce((s, i) => s + (i.stock || 0), 0);
+    const physicalStock = store.items.reduce((s, i) => s + (Number(i.stock) || 0), 0);
+    const inventoryValue = store.items.reduce((s, i) => s + ((Number(i.stock) || 0) * (Number(i.unit_price) || 0)), 0);
     const lowStock = store.items.filter(i => i.stock <= i.min_stock && i.stock > 0).length;
     const outStock = store.items.filter(i => i.stock === 0).length;
 
@@ -134,7 +141,7 @@ function handleClientFallback(endpoint, options = {}) {
     const distStatus = Object.keys(distStatusMap).map(k => ({ status: k, count: distStatusMap[k] }));
 
     const catMap = {};
-    store.items.forEach(i => { catMap[i.category] = (catMap[i.category] || 0) + i.stock; });
+    store.items.forEach(i => { catMap[i.category] = (catMap[i.category] || 0) + (Number(i.stock) || 0); });
     const catStats = Object.keys(catMap).map(k => ({ category: k, total_stock: catMap[k] }));
 
     return {
@@ -142,28 +149,34 @@ function handleClientFallback(endpoint, options = {}) {
       data: {
         items_count: itemsCount,
         physical_stock: physicalStock,
-        inventory_value: 0,
+        inventory_value: inventoryValue,
         low_stock_count: lowStock,
         out_of_stock_count: outStock,
         distribution_total: store.distributions.length,
         distribution_status: distStatus,
         category_stats: catStats,
-        recent_distributions: store.distributions.slice(-5).reverse(),
-        recent_logs: store.stock_logs.slice(-8).reverse(),
+        recent_distributions: store.distributions.slice(0, 5),
+        recent_logs: store.stock_logs.slice(0, 8),
         vehicles_count: store.vehicles.length,
         officers_count: store.officers.length
       }
     };
   }
 
-  // Items
+  // Items: GET / POST
   if (path.endsWith('/items')) {
     if (method === 'GET') {
       const q = (url.searchParams.get('q') || '').toLowerCase();
       const cat = url.searchParams.get('category') || '';
       const status = url.searchParams.get('status') || '';
       let items = store.items;
-      if (q) items = items.filter(i => i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q));
+      if (q) {
+        items = items.filter(i =>
+          (i.name || '').toLowerCase().includes(q) ||
+          (i.sku || '').toLowerCase().includes(q) ||
+          (i.location || '').toLowerCase().includes(q)
+        );
+      }
       if (cat) items = items.filter(i => i.category === cat);
       if (status === 'aman') items = items.filter(i => i.stock > i.min_stock);
       if (status === 'menipis') items = items.filter(i => i.stock <= i.min_stock && i.stock > 0);
@@ -171,67 +184,272 @@ function handleClientFallback(endpoint, options = {}) {
       return { success: true, data: items };
     }
     if (method === 'POST') {
-      const newItem = { id: Date.now(), ...body };
+      const newItem = {
+        id: Date.now(),
+        sku: body.sku,
+        name: body.name,
+        category: body.category || 'Umum',
+        unit: body.unit || 'Pcs',
+        stock: parseInt(body.stock, 10) || 0,
+        min_stock: parseInt(body.min_stock, 10) || 0,
+        unit_price: parseInt(body.unit_price, 10) || 0,
+        location: body.location || '-',
+        notes: body.notes || ''
+      };
       store.items.unshift(newItem);
+      if (newItem.stock > 0) {
+        store.stock_logs.unshift({
+          id: Date.now() + 1,
+          item_id: newItem.id,
+          item_name: newItem.name,
+          type: 'IN',
+          quantity: newItem.stock,
+          previous_stock: 0,
+          current_stock: newItem.stock,
+          reference_code: 'INIT-' + newItem.sku,
+          notes: 'Stok awal barang baru',
+          created_at: formatNowTimestamp()
+        });
+      }
       saveLocalStore(store);
       return { success: true, message: 'Barang berhasil disimpan', data: newItem };
     }
   }
 
-  // Restock
-  if (path.includes('/restock')) {
+  // Restock: POST /api/items/:id/restock
+  if (path.match(/\/items\/\d+\/restock$/)) {
     const id = parseInt(path.split('/').slice(-2)[0], 10);
     const item = store.items.find(i => i.id === id);
-    if (item) {
-      item.stock += parseInt(body.quantity, 10);
+    if (!item) return { success: false, message: 'Barang tidak ditemukan' };
+    const qty = parseInt(body.quantity, 10) || 0;
+    if (qty <= 0) return { success: false, message: 'Jumlah restock harus lebih dari 0' };
+
+    const prev = item.stock;
+    item.stock += qty;
+    store.stock_logs.unshift({
+      id: Date.now(),
+      item_id: item.id,
+      item_name: item.name,
+      type: 'IN',
+      quantity: qty,
+      previous_stock: prev,
+      current_stock: item.stock,
+      reference_code: body.reference_code || `RST-${Date.now().toString().slice(-4)}`,
+      notes: body.notes || 'Restock barang masuk',
+      created_at: formatNowTimestamp()
+    });
+    saveLocalStore(store);
+    return { success: true, message: `Stok ${item.name} bertambah +${qty} ${item.unit}` };
+  }
+
+  // Opname / Adjust: POST /api/items/:id/adjust
+  if (path.match(/\/items\/\d+\/adjust$/)) {
+    const id = parseInt(path.split('/').slice(-2)[0], 10);
+    const item = store.items.find(i => i.id === id);
+    if (!item) return { success: false, message: 'Barang tidak ditemukan' };
+    const actual = parseInt(body.actual_stock, 10);
+    if (isNaN(actual) || actual < 0) return { success: false, message: 'Stok fisik tidak valid' };
+
+    const prev = item.stock;
+    const diff = actual - prev;
+    item.stock = actual;
+    store.stock_logs.unshift({
+      id: Date.now(),
+      item_id: item.id,
+      item_name: item.name,
+      type: 'ADJUST',
+      quantity: Math.abs(diff),
+      previous_stock: prev,
+      current_stock: actual,
+      reference_code: `OPN-${Date.now().toString().slice(-4)}`,
+      notes: body.notes || `Stock Opname (${diff >= 0 ? '+' : ''}${diff} ${item.unit})`,
+      created_at: formatNowTimestamp()
+    });
+    saveLocalStore(store);
+    return { success: true, message: `Opname berhasil. Stok ${item.name} kini ${actual} ${item.unit}` };
+  }
+
+  // Item by ID: PUT / DELETE /api/items/:id
+  if (path.match(/\/items\/\d+$/)) {
+    const id = parseInt(path.split('/').pop(), 10);
+    const idx = store.items.findIndex(i => i.id === id);
+    if (idx === -1) return { success: false, message: 'Barang tidak ditemukan' };
+
+    if (method === 'PUT') {
+      store.items[idx] = {
+        ...store.items[idx],
+        sku: body.sku ?? store.items[idx].sku,
+        name: body.name ?? store.items[idx].name,
+        category: body.category ?? store.items[idx].category,
+        unit: body.unit ?? store.items[idx].unit,
+        min_stock: body.min_stock !== undefined ? parseInt(body.min_stock, 10) : store.items[idx].min_stock,
+        unit_price: body.unit_price !== undefined ? parseInt(body.unit_price, 10) : store.items[idx].unit_price,
+        location: body.location ?? store.items[idx].location,
+        notes: body.notes ?? store.items[idx].notes
+      };
       saveLocalStore(store);
-      return { success: true, message: 'Stok berhasil ditambahkan' };
+      return { success: true, message: 'Data barang berhasil diperbarui', data: store.items[idx] };
+    }
+    if (method === 'DELETE') {
+      const removed = store.items.splice(idx, 1)[0];
+      saveLocalStore(store);
+      return { success: true, message: `Barang ${removed.name} berhasil dihapus` };
     }
   }
 
-  // Distributions
+  // Distributions: GET / POST
   if (path.endsWith('/distributions')) {
-    if (method === 'GET') return { success: true, data: store.distributions };
+    if (method === 'GET') {
+      const q = (url.searchParams.get('q') || '').toLowerCase();
+      const status = url.searchParams.get('status') || '';
+      let dists = store.distributions;
+      if (q) {
+        dists = dists.filter(d =>
+          (d.dist_code || '').toLowerCase().includes(q) ||
+          (d.destination_name || '').toLowerCase().includes(q) ||
+          (d.vehicle_plate || '').toLowerCase().includes(q) ||
+          (d.officer_name || '').toLowerCase().includes(q)
+        );
+      }
+      if (status) dists = dists.filter(d => d.status === status);
+      return { success: true, data: dists };
+    }
     if (method === 'POST') {
+      const reqItems = body.items || [];
+      if (reqItems.length === 0) return { success: false, message: 'Minimal pilih 1 barang untuk dikirim' };
+
+      // Validasi ketersediaan stok terlebih dahulu
+      for (const itm of reqItems) {
+        const match = store.items.find(i => i.id === parseInt(itm.item_id, 10));
+        const qty = parseInt(itm.quantity, 10) || 0;
+        if (!match) return { success: false, message: 'Barang tidak ditemukan di sistem' };
+        if (qty <= 0) return { success: false, message: `Jumlah kirim ${match.name} harus lebih dari 0` };
+        if (qty > match.stock) {
+          return { success: false, message: `Stok ${match.name} tidak mencukupi (tersedia: ${match.stock} ${match.unit}, diminta: ${qty})` };
+        }
+      }
+
+      const distCode = `DST-${Date.now().toString().slice(-6)}`;
+      const enrichedItems = [];
+
+      reqItems.forEach(itm => {
+        const match = store.items.find(i => i.id === parseInt(itm.item_id, 10));
+        const qty = parseInt(itm.quantity, 10);
+        const prev = match.stock;
+        match.stock -= qty;
+
+        enrichedItems.push({
+          item_id: match.id,
+          sku: match.sku,
+          item_name: match.name,
+          unit: match.unit,
+          quantity: qty,
+          notes: itm.notes || ''
+        });
+
+        store.stock_logs.unshift({
+          id: Date.now() + Math.floor(Math.random() * 1000),
+          item_id: match.id,
+          item_name: match.name,
+          type: 'OUT',
+          quantity: qty,
+          previous_stock: prev,
+          current_stock: match.stock,
+          reference_code: distCode,
+          notes: `Kirim ke ${body.destination_name} (${body.vehicle_plate})`,
+          created_at: formatNowTimestamp()
+        });
+      });
+
       const newDist = {
         id: Date.now(),
-        dist_code: `DST-${Date.now().toString().slice(-6)}`,
+        dist_code: distCode,
         ...body,
-        total_items: (body.items || []).length
+        items: enrichedItems,
+        total_items: enrichedItems.length
       };
-      // Potong stok
-      if (body.items) {
-        body.items.forEach(itm => {
-          const match = store.items.find(i => i.id === parseInt(itm.item_id, 10));
-          if (match) match.stock = Math.max(0, match.stock - parseInt(itm.quantity, 10));
-        });
-      }
       store.distributions.unshift(newDist);
       saveLocalStore(store);
-      return { success: true, message: 'Distribusi berhasil dibuat', data: newDist };
+      return { success: true, message: `Surat Jalan ${distCode} berhasil dibuat & stok otomatis terpotong`, data: newDist };
     }
   }
 
+  // Distribution by ID: GET / DELETE
   if (path.match(/\/distributions\/(\d+)$/)) {
     const id = parseInt(path.split('/').pop(), 10);
-    const dist = store.distributions.find(d => d.id === id);
-    return dist ? { success: true, data: dist } : { success: false, message: 'Tidak ditemukan' };
+    const idx = store.distributions.findIndex(d => d.id === id);
+    if (idx === -1) return { success: false, message: 'Data distribusi tidak ditemukan' };
+
+    if (method === 'GET') return { success: true, data: store.distributions[idx] };
+    if (method === 'DELETE') {
+      const removed = store.distributions.splice(idx, 1)[0];
+      saveLocalStore(store);
+      return { success: true, message: `Distribusi ${removed.dist_code} berhasil dihapus` };
+    }
   }
 
+  // Distribution status
   if (path.includes('/status')) {
     const id = parseInt(path.split('/').slice(-2)[0], 10);
     const dist = store.distributions.find(d => d.id === id);
     if (dist) {
       dist.status = body.status;
       saveLocalStore(store);
-      return { success: true, message: 'Status berhasil diperbarui' };
+      return { success: true, message: `Status diperbarui menjadi ${body.status}` };
     }
   }
 
-  // Masters
-  if (path.endsWith('/vehicles')) return { success: true, data: store.vehicles };
-  if (path.endsWith('/officers')) return { success: true, data: store.officers };
-  if (path.endsWith('/destinations')) return { success: true, data: store.destinations };
+  // Vehicles
+  if (path.endsWith('/vehicles')) {
+    if (method === 'GET') return { success: true, data: store.vehicles };
+    if (method === 'POST') {
+      const newVeh = { id: Date.now(), status: 'Tersedia', ...body };
+      store.vehicles.push(newVeh);
+      saveLocalStore(store);
+      return { success: true, message: 'Armada berhasil ditambahkan', data: newVeh };
+    }
+  }
+  if (path.match(/\/vehicles\/\d+$/)) {
+    const id = parseInt(path.split('/').pop(), 10);
+    store.vehicles = store.vehicles.filter(v => v.id !== id);
+    saveLocalStore(store);
+    return { success: true, message: 'Armada berhasil dihapus' };
+  }
+
+  // Officers
+  if (path.endsWith('/officers')) {
+    if (method === 'GET') return { success: true, data: store.officers };
+    if (method === 'POST') {
+      const newOff = { id: Date.now(), status: 'Aktif', ...body };
+      store.officers.push(newOff);
+      saveLocalStore(store);
+      return { success: true, message: 'Petugas berhasil ditambahkan', data: newOff };
+    }
+  }
+  if (path.match(/\/officers\/\d+$/)) {
+    const id = parseInt(path.split('/').pop(), 10);
+    store.officers = store.officers.filter(o => o.id !== id);
+    saveLocalStore(store);
+    return { success: true, message: 'Petugas berhasil dihapus' };
+  }
+
+  // Destinations
+  if (path.endsWith('/destinations')) {
+    if (method === 'GET') return { success: true, data: store.destinations };
+    if (method === 'POST') {
+      const newDest = { id: Date.now(), ...body };
+      store.destinations.push(newDest);
+      saveLocalStore(store);
+      return { success: true, message: 'Lokasi tujuan berhasil ditambahkan', data: newDest };
+    }
+  }
+  if (path.match(/\/destinations\/\d+$/)) {
+    const id = parseInt(path.split('/').pop(), 10);
+    store.destinations = store.destinations.filter(d => d.id !== id);
+    saveLocalStore(store);
+    return { success: true, message: 'Lokasi tujuan berhasil dihapus' };
+  }
+
   if (path.endsWith('/categories')) return { success: true, data: store.categories };
   if (path.endsWith('/stock-logs')) return { success: true, data: store.stock_logs };
 
@@ -494,8 +712,8 @@ function renderCategoryChart(categories) {
       maintainAspectRatio: false,
       plugins: {
         legend: {
-          position: 'right',
-          labels: { boxWidth: 12, font: { size: 11 } }
+          position: window.innerWidth <= 540 ? 'bottom' : 'right',
+          labels: { boxWidth: 12, padding: 10, font: { size: 11 } }
         }
       }
     }
@@ -1938,7 +2156,89 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+// Export CSV helper (UTF-8 BOM untuk Excel)
+function downloadCSV(filename, headers, rows) {
+  const escapeCsv = val => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const csvContent = '\uFEFF' + [
+    headers.map(escapeCsv).join(','),
+    ...rows.map(r => r.map(escapeCsv).join(','))
+  ].join('\r\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(link.href);
+}
+
+function exportItemsCSV() {
+  if (!state.items || state.items.length === 0) {
+    showToast('Kosong', 'Tidak ada data barang untuk diekspor.', 'warning');
+    return;
+  }
+  const headers = ['SKU', 'Nama Barang', 'Kategori', 'Lokasi Rak', 'Stok Fisik', 'Satuan', 'Stok Minimum', 'Harga Satuan', 'Status', 'Catatan'];
+  const rows = state.items.map(i => [
+    i.sku,
+    i.name,
+    i.category,
+    i.location || '-',
+    i.stock,
+    i.unit,
+    i.min_stock,
+    i.unit_price || 0,
+    i.stock === 0 ? 'Habis' : (i.stock <= i.min_stock ? 'Menipis' : 'Aman'),
+    i.notes || ''
+  ]);
+  downloadCSV(`stok-gudang-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+  showToast('Ekspor Berhasil', `${state.items.length} data barang diunduh sebagai CSV.`, 'success');
+}
+
+async function exportStockLogsCSV() {
+  const res = await fetchAPI('/api/stock-logs');
+  const logs = res.success ? res.data : [];
+  if (logs.length === 0) {
+    showToast('Kosong', 'Belum ada riwayat mutasi stok untuk diekspor.', 'warning');
+    return;
+  }
+  const headers = ['Waktu', 'Nama Barang', 'Jenis', 'Jumlah', 'Stok Sebelum', 'Stok Akhir', 'Kode Referensi', 'Keterangan'];
+  const rows = logs.map(l => [
+    l.created_at,
+    l.item_name,
+    l.type === 'IN' ? 'Masuk' : (l.type === 'OUT' ? 'Keluar' : 'Penyesuaian'),
+    l.quantity,
+    l.previous_stock,
+    l.current_stock,
+    l.reference_code || '-',
+    l.notes || '-'
+  ]);
+  downloadCSV(`mutasi-stok-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+  showToast('Ekspor Berhasil', `${logs.length} riwayat mutasi diunduh sebagai CSV.`, 'success');
+}
+
+function clearDemoData() {
+  if (!confirm('Kosongkan semua data barang, pengiriman, dan riwayat mutasi demo agar Anda bisa mulai mengisi data gudang asli?')) {
+    return;
+  }
+  const store = getLocalStore();
+  store.items = [];
+  store.distributions = [];
+  store.stock_logs = [];
+  saveLocalStore(store);
+  closeSidebar();
+  loadDashboard();
+  loadItems();
+  loadDistributions();
+  loadStockLogs();
+  showToast('Data Dikosongkan', 'Data demo dihapus. Silakan mulai input barang gudang Anda.', 'info');
+}
+
 // Global Window Exports for Inline Mobile HTML handlers
 window.toggleSidebar = toggleSidebar;
 window.closeSidebar = closeSidebar;
 window.switchTab = switchTab;
+window.exportItemsCSV = exportItemsCSV;
+window.exportStockLogsCSV = exportStockLogsCSV;
+window.clearDemoData = clearDemoData;
